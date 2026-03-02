@@ -2108,11 +2108,17 @@ def training_log(
         )
         if args.log_throughput:
             log_string += f' throughput per GPU (TFLOP/s/GPU): {throughput:.1f} |'
+            tokens_per_sec = batch_size * args.seq_length / elapsed_time_per_iteration
+            tokens_per_sec_per_gpu = tokens_per_sec / args.world_size
+            log_string += f' tokens/s/gpu: {tokens_per_sec_per_gpu:.0f} |'
             if args.log_timers_to_tensorboard:
                 if writer:
                     writer.add_scalar('throughput', throughput, iteration)
+                    writer.add_scalar('tokens_per_sec', tokens_per_sec, iteration)
+                    writer.add_scalar('tokens_per_sec_per_gpu', tokens_per_sec_per_gpu, iteration)
                 if wandb_writer:
                     wandb_writer.log({'throughput': throughput}, iteration)
+                    wandb_writer.log({'tokens_per_sec': tokens_per_sec, 'tokens_per_sec_per_gpu': tokens_per_sec_per_gpu}, iteration)
         if args.log_energy:
             energy = (energy_monitor.lap() / total_iterations) / args.world_size
             power = energy / elapsed_time_per_iteration
