@@ -1944,7 +1944,11 @@ def training_log(
     # Tensorboard values.
     if writer and (iteration % args.tensorboard_log_interval == 0):
         if wandb_writer:
-            wandb_writer.log({'samples vs steps': args.consumed_train_samples}, iteration)
+            consumed_tokens = args.consumed_train_samples * args.seq_length
+            wandb_writer.log({
+                'samples vs steps': args.consumed_train_samples,
+                'consumed_tokens': consumed_tokens,
+            }, iteration)
         if learning_rate is not None:
             writer.add_scalar('learning-rate', learning_rate, iteration)
             writer.add_scalar('learning-rate vs samples', learning_rate, args.consumed_train_samples)
