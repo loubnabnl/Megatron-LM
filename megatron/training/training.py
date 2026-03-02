@@ -2111,6 +2111,9 @@ def training_log(
         log_string += ' elapsed time per iteration (ms): {:.1f} |'.format(
             elapsed_time_per_iteration * 1000.0
         )
+        remaining_steps = args.train_iters - iteration
+        eta_seconds = int(remaining_steps * elapsed_time_per_iteration)
+        log_string += ' ETA: {} |'.format(str(timedelta(seconds=eta_seconds)))
         if args.log_throughput:
             log_string += f' throughput per GPU (TFLOP/s/GPU): {throughput:.1f} |'
             tokens_per_sec = batch_size * args.seq_length / elapsed_time_per_iteration
