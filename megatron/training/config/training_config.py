@@ -111,8 +111,14 @@ class ValidationConfig:
 
     multiple_validation_sets: bool = False
     """If set, multiple datasets listed in the validation split are evaluated independently with a
-       separate loss for each dataset in the list. This argument requires that no weights are 
+       separate loss for each dataset in the list. This argument requires that no weights are
        included in the list.
+    """
+
+    valid_data_names: list[str] | None = None
+    """Optional list of names for multiple validation sets. Used as suffixes in logs/wandb
+       instead of numeric indices (e.g., 'fungi' instead of '0'). Must match the number of
+       validation sets when --multiple-validation-sets is used.
     """
 
 

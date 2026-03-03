@@ -3348,7 +3348,10 @@ def evaluate_and_print_results(
     for index, (iterator, iterations) in enumerate(zip(data_iterators, eval_iters)):
         suffix = ""
         if args.multiple_validation_sets:
-            suffix = f"-{index}"
+            if args.valid_data_names and index < len(args.valid_data_names):
+                suffix = f"-{args.valid_data_names[index]}"
+            else:
+                suffix = f"-{index}"
         total_loss_dict, collected_non_loss_data, timelimit = evaluate(
             forward_step_func,
             iterator,
