@@ -187,6 +187,65 @@ def _set_tensorboard_writer(args):
                   'no TensorBoard logs will be written.', flush=True)
 
 
+def _scalarize_log_values(metrics):
+    """Coerce torch.Tensor / numpy values in a log dict to Python scalars.
+    Trackio's JSON serialization rejects torch.Tensor entirely and silently drops
+    the whole run from the HF Space when it happens (UserWarning: "Type is not
+    JSON serializable: Tensor"). Megatron's `wandb_writer.log()` callsites pass
+    tensors straight through (loss_dict, grad_norm, num_zeros_in_grad), so wrap
+    them before calling trackio.log.
+    """
+    out = {}
+    for k, v in metrics.items():
+        try:
+            if hasattr(v, "item") and callable(v.item):
+                # torch.Tensor, numpy scalar, etc.
+                out[k] = v.item()
+            else:
+                out[k] = v
+        except Exception:
+            out[k] = v
+    return out
+
+
+class _TrackioWriterShim:
+    """Thin wrapper exposing the subset of the wandb-writer API Megatron uses.
+    Adds tensor scalarization around `log` so torch tensors don't poison the run.
+    """
+
+    def __init__(self, trackio_module):
+        self._trackio = trackio_module
+
+    def log(self, metrics, step=None):
+        return self._trackio.log(_scalarize_log_values(metrics), step)
+
+    def finish(self):
+        return self._trackio.finish()
+
+    # Expose trackio module attrs for any other access (no .Artifact, so
+    # wandb_utils's duck-type guard will skip checkpoint artifact upload).
+    def __getattr__(self, name):
+        return getattr(self._trackio, name)
+
+
+def _sanitize_trackio_config(config_dict):
+    """Coerce an args dict to JSON-scalar values for trackio.
+    Trackio serializes its config to SQLite and can break on heterogeneous/non-scalar
+    values (see https://github.com/gradio-app/trackio/issues/418), so reduce every
+    value to str/int/float/bool/None — lists/tuples/sets are stringified, everything
+    else falls back to repr.
+    """
+    clean = {}
+    for k, v in config_dict.items():
+        if v is None or isinstance(v, (str, int, float, bool)):
+            clean[k] = v
+        elif isinstance(v, (list, tuple, set)):
+            clean[k] = str(list(v))
+        else:
+            clean[k] = repr(v)
+    return clean
+
+
 def _set_wandb_writer(args):
     global _GLOBAL_WANDB_WRITER
     _ensure_var_is_not_initialized(_GLOBAL_WANDB_WRITER,
@@ -195,28 +254,41 @@ def _set_wandb_writer(args):
         if args.wandb_exp_name == '':
             raise ValueError("Please specify the wandb experiment name!")
 
-        import wandb
         if args.wandb_save_dir:
             save_dir = args.wandb_save_dir
         else:
             # Defaults to the save dir.
             save_dir = os.path.join(args.save, 'wandb')
-        wandb_config = vars(args)
-        if 'kitchen_config_file' in wandb_config and wandb_config['kitchen_config_file'] is not None:
-            # Log the contents of the config for discovery of what the quantization
-            # settings were.
-            with open(wandb_config['kitchen_config_file'], "r") as f:
-                wandb_config['kitchen_config_file_contents'] = f.read()
-        wandb_kwargs = {
-            'dir': save_dir,
-            'name': args.wandb_exp_name,
-            'project': args.wandb_project,
-            'config': wandb_config}
-        if args.wandb_entity:
-            wandb_kwargs['entity'] = args.wandb_entity
-        os.makedirs(wandb_kwargs['dir'], exist_ok=True)
-        wandb.init(**wandb_kwargs)
-        _GLOBAL_WANDB_WRITER = wandb
+        os.makedirs(save_dir, exist_ok=True)
+
+        config = vars(args)
+        if 'kitchen_config_file' in config and config['kitchen_config_file'] is not None:
+            with open(config['kitchen_config_file'], "r") as f:
+                config['kitchen_config_file_contents'] = f.read()
+
+        if getattr(args, 'use_trackio', False):
+            import trackio
+            trackio_kwargs = {
+                'project': args.wandb_project,
+                'name': args.wandb_exp_name,
+                'config': _sanitize_trackio_config(config),
+                'resume': 'allow',
+            }
+            if getattr(args, 'trackio_space_id', None):
+                trackio_kwargs['space_id'] = args.trackio_space_id
+            trackio.init(**trackio_kwargs)
+            _GLOBAL_WANDB_WRITER = _TrackioWriterShim(trackio)
+        else:
+            import wandb
+            wandb_kwargs = {
+                'dir': save_dir,
+                'name': args.wandb_exp_name,
+                'project': args.wandb_project,
+                'config': config}
+            if args.wandb_entity:
+                wandb_kwargs['entity'] = args.wandb_entity
+            wandb.init(**wandb_kwargs)
+            _GLOBAL_WANDB_WRITER = wandb
 
 
 def _set_one_logger(args):

@@ -1,3 +1,95 @@
+# Carbon trackio fork — read this first
+
+This worktree (`Megatron-LM-trackio`, branch `carbon-trackio`) is a fork of the
+Carbon `carbon-logging` branch with one small but critical change: it logs to
+[trackio](https://github.com/gradio-app/trackio) (HF wandb replacement) instead
+of wandb. **The main `Megatron-LM` checkout is unchanged** — Loubna's existing
+training jobs continue to use it.
+
+## What's different from `carbon-logging`
+
+3 commits on top of `25c077eb8` (the tip of `carbon-logging` at fork time):
+
+1. `megatron/training/config/training_config.py` — adds two CLI flags:
+   - `--use-trackio` (bool, default off) — switch the wandb writer to trackio
+   - `--trackio-space-id` (str, default `hf-carbon/carbon-trackio-loubna`)
+2. `megatron/training/global_vars.py` — `_set_wandb_writer()` branches on
+   `--use-trackio`, calls `trackio.init(project=..., name=..., space_id=...,
+   resume='allow', config=<sanitized>)`, and wraps the writer with
+   `_TrackioWriterShim`. The shim auto-`.item()`s torch tensors before
+   `trackio.log()`. **This is the load-bearing fix** — without it, Megatron's
+   `wandb_writer.log({'lm_loss': loss_tensor})` silently drops the entire run
+   on `Type is not JSON serializable: Tensor`.
+3. `megatron/training/wandb_utils.py` — duck-type guard so checkpoint artifact
+   logging skips when the backend (trackio) doesn't expose `.Artifact`.
+
+No other Megatron code is touched. The 19 `wandb_writer.log()` call sites in
+`training.py` are unchanged — trackio matches the wandb log signature.
+
+## How to use trackio for a Carbon run
+
+1. Activate the megatron env (trackio is already installed):
+   ```bash
+   source /fsx/loubna/.megatron-cu124/bin/activate
+   ```
+2. In your SLURM script, source `~/.bashrc` so `HF_TOKEN` is set on the compute
+   node (otherwise trackio can't push to the Space):
+   ```bash
+   source ~/.bashrc
+   source /fsx/loubna/.megatron-cu124/bin/activate
+   ```
+3. Replace the wandb flags with trackio flags. Drop `--wandb-entity` and the
+   `export WANDB_ENTITY=...` line:
+   ```bash
+   --use-trackio \
+   --trackio-space-id hf-carbon/carbon-trackio-loubna \
+   --wandb-project <project-name> \   # becomes the trackio project
+   --wandb-exp-name ${RUN_NAME} \     # becomes the trackio run name
+   --wandb-save-dir ${SAVE_PATH}/trackio \
+   ```
+4. **If the training entry script lives outside this worktree** (e.g.
+   `pretrain_gpt_hybrid.py` and `pretrain_gpt_masked.py` in `moe-lab` hardcode
+   `MEGATRON_PATH = ".../Megatron-LM"`), copy it into `examples/carbon/` here
+   and `sed` the path to point to this worktree — otherwise it imports the
+   unpatched arg parser from the main checkout and rejects `--use-trackio`.
+   Two such copies already live in `examples/carbon/`:
+   - [pretrain_gpt_masked.py](examples/carbon/pretrain_gpt_masked.py)
+   - [pretrain_gpt_hybrid.py](examples/carbon/pretrain_gpt_hybrid.py)
+5. Point `MEGATRON_PATH` and `TRAINING_SCRIPT` in the SLURM script at this
+   worktree, e.g.:
+   ```bash
+   MEGATRON_PATH="/fsx/loubna/projects_v2/carbon/loubna-workspace/megatron_repos/Megatron-LM-trackio"
+   TRAINING_SCRIPT="${MEGATRON_PATH}/examples/carbon/pretrain_gpt_hybrid.py"
+   ```
+
+## Reference launch scripts in this worktree
+
+- [examples/carbon/run_3B_pure_dna_1T_wsd_trackio.sh](examples/carbon/run_3B_pure_dna_1T_wsd_trackio.sh)
+  — 1-node short test (GBS=32, 300 iters), uses `pretrain_gpt_masked.py`.
+- [examples/carbon/run_3B_hyb_from_100B_wsd_lr5e5_16n_trackio.sh](examples/carbon/run_3B_hyb_from_100B_wsd_lr5e5_16n_trackio.sh)
+  — full 16-node hybrid-loss WSD continuation, uses `pretrain_gpt_hybrid.py`.
+
+## Project / Space layout
+
+One Space hosts many projects. Default Space: `hf-carbon/carbon-trackio-loubna`
+(https://huggingface.co/spaces/hf-carbon/carbon-trackio-loubna). Pick a fresh
+`--wandb-project` per experiment family (e.g. `carbon-1T-wsd-loubna`,
+`carbon-hybrid-from-ce`). Every run goes under the project named in
+`--wandb-project` inside that Space.
+
+## Known issue + minimal repro
+
+If you ever see `UserWarning: trackio could not persist failed remote metric
+logs locally for run '<...>': Type is not JSON serializable: Tensor`, the
+shim isn't being used (you're on the unpatched Megatron). Run the minimal
+repro to confirm the bug exists upstream:
+[trackio_repro.py](trackio_repro.py) + [run_trackio_repro.sh](run_trackio_repro.sh)
+— launches torchrun on 1 node, logs a torch tensor, queries the Space.
+
+---
+
+# Upstream Megatron-LM README
+
 <div align="center">
 
 Megatron-LM and Megatron Core

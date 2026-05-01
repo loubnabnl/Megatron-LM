@@ -309,6 +309,13 @@ class LoggerConfig:
     wandb_entity: str | None = None
     """The wandb entity name. It is useful when there are multiple sub-projects in a project."""
 
+    use_trackio: bool = False
+    """Use trackio (HF Spaces) as the logging backend instead of wandb.
+    When set, wandb is not initialized and metrics are logged to trackio. Requires HF_TOKEN."""
+
+    trackio_space_id: str | None = "hf-carbon/carbon-trackio-loubna"
+    """HF Space id (org/space) hosting trackio projects. Only used when --use-trackio is set."""
+
     logging_level: int | None = None
     """Set default logging level"""
 

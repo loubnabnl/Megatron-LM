@@ -28,6 +28,10 @@ def on_save_checkpoint_success(checkpoint_path: str, tracker_filename: str, save
 
     wandb_writer = get_wandb_writer()
 
+    if wandb_writer and not hasattr(wandb_writer, "Artifact"):
+        print_rank_last("  skipping checkpoint artifact logging (backend does not support Artifact API)")
+        return
+
     if wandb_writer:
         metadata = {"iteration": iteration}
         artifact_name, artifact_version = _get_artifact_name_and_version(Path(save_dir), Path(checkpoint_path))
@@ -51,7 +55,11 @@ def on_load_checkpoint_success(checkpoint_path: str, load_dir: str) -> None:
     """
 
     wandb_writer = get_wandb_writer()
-    
+
+    if wandb_writer and not hasattr(wandb_writer, "Artifact"):
+        print_rank_last("  skipping checkpoint artifact load (backend does not support Artifact API)")
+        return
+
     if wandb_writer:
         try:
             artifact_name, artifact_version = _get_artifact_name_and_version(Path(load_dir), Path(checkpoint_path))
